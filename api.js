@@ -64,12 +64,34 @@ async function getCaspioToken() {
     return caspioToken;
 }
 
+// Caspio REST API v4 addresses tables by a 6-character table ID, not by name.
+// Look the ID up once (GET /v4/tables?tableName=) and cache it.
+const caspioTableIdCache = {};
+async function getCaspioTableId(token, tableName) {
+    const key = String(tableName).toLowerCase();
+    if (caspioTableIdCache[key]) return caspioTableIdCache[key];
+
+    const url = `https://${CASPIO_CONFIG.accountId}.caspio.com/integrations/rest/v4/tables?tableName=${encodeURIComponent(tableName)}&pageSize=1000`;
+    const response = await fetch(url, {
+        headers: { 'Authorization': `Bearer ${token}` }
+    });
+    if (!response.ok) {
+        throw new Error(`Caspio table lookup failed: ${response.status}`);
+    }
+    const data = await response.json();
+    const match = (data.data || []).find(t => String(t.name).toLowerCase() === key);
+    if (!match) throw new Error(`Caspio table not found: ${tableName}`);
+    caspioTableIdCache[key] = match.tableId;
+    return match.tableId;
+}
+
 async function queryCaspioTable(tableName, whereClause = null, pageSize = 100) {
     const token = await getCaspioToken();
-    let url = `https://${CASPIO_CONFIG.accountId}.caspio.com/rest/v2/tables/${tableName}/records?q.pageSize=${pageSize}`;
+    const tableId = await getCaspioTableId(token, tableName);
+    let url = `https://${CASPIO_CONFIG.accountId}.caspio.com/integrations/rest/v4/tables/${tableId}/records?pageSize=${pageSize}`;
 
     if (whereClause) {
-        url += `&q.where=${encodeURIComponent(whereClause)}`;
+        url += `&where=${encodeURIComponent(whereClause)}`;
     }
 
     const response = await fetch(url, {
@@ -81,7 +103,7 @@ async function queryCaspioTable(tableName, whereClause = null, pageSize = 100) {
     }
 
     const data = await response.json();
-    return data.Result || [];
+    return data.data || [];
 }
 
 // =============================================================================
